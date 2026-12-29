@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import * as Speech from 'expo-speech';
 import { LinearGradient } from 'expo-linear-gradient';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   View,
@@ -11,7 +12,6 @@ import {
   StyleSheet,
   StatusBar,
   KeyboardAvoidingView,
-  Platform,
   Animated,
   Image,
 } from 'react-native';
@@ -30,47 +30,9 @@ try {
 
 // ছবির লিংকসমূহ
 const BOY_IMAGE = 'https://i.ibb.co.com/prs46Q33/FB-IMG-1708425080565.jpg';
-// মেয়ের ছবির জন্য আপনার লিংক থাকলে এখানে বসান, নাহলে লোকাল ফাইল ব্যবহার হবে
-const GIRL_IMAGE = 'https://i.ibb.co.com/1GcqDwsF/images.jpg'; // <-- এখানে মেয়ের ছবির লিংক দিন
+const GIRL_IMAGE = 'https://i.ibb.co.com/1GcqDwsF/images.jpg';
 
-export default function App() {
-  const [message, setMessage] = useState('');
-  const [isListening, setIsListening] = useState(false);
-
-  const [messages, setMessages] = useState([
-    {
-      id: '1',
-      text: 'আসসালামু আলাইকুম! আমি Asif Hosen (Rana) -এর পারসোনাল AI। কীভাবে সাহায্য করতে পারি?',
-      sender: 'ai',
-    },
-  ]);
-
-  // Pulse animation for mic button
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (isListening) {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1.2,
-            duration: 600,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 1,
-            duration: 600,
-            useNativeDriver: true,
-          }),
-        ])
-      ).start();
-    } else {
-      pulseAnim.setValue(1);
-    }
-  }, [isListening]);
-
- // AI Voice (Male Voice খোঁজার চেষ্টা সহ)
-// AI Voice (উন্নত ও ছেলের কণ্ঠের জন্য)
+// ভয়েস cache (component-এর বাইরে, যাতে বারবার রিসেট না হয়)
 let cachedMaleVoiceId = null;
 let voiceCacheLoaded = false;
 
@@ -80,7 +42,8 @@ const loadMaleVoice = async () => {
 
   try {
     const voices = await Speech.getAvailableVoicesAsync();
-    voiceCacheLoaded = true;
+    // ভয়েস তালিকা খালি হলে পরের বার আবার চেষ্টা হবে
+    voiceCacheLoaded = voices.length > 0;
 
     // বাংলা ভয়েস খোঁজা (প্রথমে Bangladesh, তারপর India)
     let bnMale = voices.find(
@@ -122,30 +85,67 @@ const speak = async (text) => {
 
   Speech.stop();
 
-  // পুরুষ ভয়েস খুঁজে নেওয়া
   const maleVoiceId = await loadMaleVoice();
 
-  // দীর্ঘ লেখাকে ছোট ছোট অংশে ভাগ করা (প্রতি 150 অক্ষর)
-  const chunks = text.match(/.{1,150}(\s|$)/g) || [text];
+  // দীর্ঘ লেখাকে ছোট অংশে ভাগ করা (কোনো অংশ বাদ যাবে না)
+  const chunks = text.match(/[\s\S]{1,150}(\s|$)|[\s\S]{1,150}/g) || [text];
 
-  chunks.forEach((chunk, index) => {
+  chunks.forEach((chunk) => {
     Speech.speak(chunk.trim(), {
       language: 'bn-BD',
-      pitch: 0.75, // ছেলের গম্ভীর কণ্ঠের জন্য কম
+      pitch: 0.75,
       rate: 0.9,
       ...(maleVoiceId ? { voice: maleVoiceId } : {}),
-      onDone: () => {
-        // সব অংশ শেষ হলে কিছু করার থাকলে এখানে করুন
-        if (index === chunks.length - 1) {
-          // উদাহরণ: স্টেট আপডেট
-        }
-      },
       onError: (err) => {
         console.log('Speech error:', err);
       },
     });
   });
 };
+
+export default function App() {
+  const [message, setMessage] = useState('');
+  const [isListening, setIsListening] = useState(false);
+
+  const [messages, setMessages] = useState([
+    {
+      id: '1',
+      text: 'আসসালামু আলাইকুম! আমি Asif Hosen (Rana) -এর পারসোনাল AI। কীভাবে সাহায্য করতে পারি?',
+      sender: 'ai',
+    },
+  ]);
+
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const listRef = useRef(null);
+
+  const scrollToBottom = () => {
+    listRef.current?.scrollToEnd({ animated: true });
+  };
+
+  // Pulse animation for mic button
+  useEffect(() => {
+    if (!isListening) {
+      pulseAnim.setValue(1);
+      return;
+    }
+
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.2,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 600,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isListening]);
 
   // Send Message
   const sendMessage = async (textToSend = message) => {
@@ -171,8 +171,6 @@ const speak = async (text) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.reply || 'Server Error');
 
-      await speak(data.reply);
-
       setMessages((previous) => [
         ...previous,
         {
@@ -181,6 +179,8 @@ const speak = async (text) => {
           sender: 'ai',
         },
       ]);
+
+      speak(data.reply).catch((err) => console.log('Speech error:', err));
     } catch (error) {
       console.log('Chat Error:', error);
       setMessages((previous) => [
@@ -222,22 +222,18 @@ const speak = async (text) => {
     }
   };
 
-  useEffect(() => {
-    if (!ExpoSpeechRecognitionModule) return;
-
-    useSpeechRecognitionEvent('start', () => setIsListening(true));
-    useSpeechRecognitionEvent('end', () => setIsListening(false));
-    useSpeechRecognitionEvent('result', (event) => {
-      const recognizedText = event.results[0]?.transcript;
-      if (recognizedText && event.isFinal) {
-        sendMessage(recognizedText);
-      }
-    });
-    useSpeechRecognitionEvent('error', (event) => {
-      console.log('Speech Error:', event.error, event.message);
-      setIsListening(false);
-    });
-  }, []);
+  useSpeechRecognitionEvent('start', () => setIsListening(true));
+  useSpeechRecognitionEvent('end', () => setIsListening(false));
+  useSpeechRecognitionEvent('result', (event) => {
+    const recognizedText = event.results[0]?.transcript;
+    if (recognizedText && event.isFinal) {
+      sendMessage(recognizedText);
+    }
+  });
+  useSpeechRecognitionEvent('error', (event) => {
+    console.log('Speech Error:', event.error, event.message);
+    setIsListening(false);
+  });
 
   // Render Message
   const renderMessage = ({ item }) => {
@@ -245,10 +241,7 @@ const speak = async (text) => {
 
     return (
       <View
-        style={[
-          styles.messageRow,
-          isUser ? styles.userRow : styles.aiRow,
-        ]}
+        style={[styles.messageRow, isUser ? styles.userRow : styles.aiRow]}
       >
         {!isUser && (
           <View style={styles.aiAvatar}>
@@ -276,7 +269,6 @@ const speak = async (text) => {
 
         {isUser && (
           <View style={styles.userAvatar}>
-            {/* মেয়ের ছবির জন্য লিংক দিলে সেটি ব্যবহার হবে, নাহলে girl.png */}
             <Image source={{ uri: GIRL_IMAGE }} style={styles.avatarImage} />
           </View>
         )}
@@ -285,74 +277,80 @@ const speak = async (text) => {
   };
 
   return (
-    <LinearGradient
-      colors={['#0B3D2E', '#07261c', '#0B3D2E']}
-      style={styles.gradientContainer}
-    >
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <SafeAreaProvider>
+      <LinearGradient
+        colors={['#0B3D2E', '#07261c', '#0B3D2E']}
+        style={styles.gradientContainer}
       >
-        <StatusBar barStyle="light-content" backgroundColor="#0B3D2E" />
+        <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+          <KeyboardAvoidingView style={styles.container} behavior="padding">
+            <StatusBar barStyle="light-content" backgroundColor="#0B3D2E" />
 
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.logo}>
-            <Image source={{ uri: BOY_IMAGE }} style={styles.avatarImage} />
-          </View>
-          <View>
-            <Text style={styles.title}>Asif Hosen (Rana)</Text>
-            <Text style={styles.status}>● Raipur</Text>
-          </View>
-        </View>
+            {/* Header */}
+            <View style={styles.header}>
+              <View style={styles.logo}>
+                <Image source={{ uri: BOY_IMAGE }} style={styles.avatarImage} />
+              </View>
+              <View>
+                <Text style={styles.title}>Asif Hosen (Rana)</Text>
+                <Text style={styles.status}>● Raipur</Text>
+              </View>
+            </View>
 
-        {/* Chat */}
-        <FlatList
-          data={messages}
-          renderItem={renderMessage}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.chatArea}
-          showsVerticalScrollIndicator={false}
-        />
+            {/* Chat */}
+            <FlatList
+              ref={listRef}
+              style={styles.chatList}
+              data={messages}
+              renderItem={renderMessage}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.chatArea}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={scrollToBottom}
+              onLayout={scrollToBottom}
+            />
 
-        {/* Input Area */}
-        <View style={styles.inputArea}>
-          <TouchableOpacity
-            style={styles.micButtonWrapper}
-            onPress={handleMicPress}
-            activeOpacity={0.8}
-          >
-            <Animated.View
-              style={[
-                styles.micButton,
-                isListening && styles.micActive,
-                { transform: [{ scale: pulseAnim }] },
-              ]}
-            >
-              <Text style={styles.micText}>
-                {isListening ? '🧬' : '🎤'}
-              </Text>
-            </Animated.View>
-          </TouchableOpacity>
+            {/* Input Area */}
+            <View style={styles.inputArea}>
+              <TouchableOpacity
+                style={styles.micButtonWrapper}
+                onPress={handleMicPress}
+                activeOpacity={0.8}
+              >
+                <Animated.View
+                  style={[
+                    styles.micButton,
+                    isListening && styles.micActive,
+                    { transform: [{ scale: pulseAnim }] },
+                  ]}
+                >
+                  <Text style={styles.micText}>
+                    {isListening ? '🧬' : '🎤'}
+                  </Text>
+                </Animated.View>
+              </TouchableOpacity>
 
-          <TextInput
-            style={styles.input}
-            placeholder="মেসেজ লিখুন..."
-            placeholderTextColor="rgba(254,243,199,0.5)"
-            value={message}
-            onChangeText={setMessage}
-            onSubmitEditing={() => sendMessage()}
-          />
+              <TextInput
+                style={styles.input}
+                placeholder="মেসেজ লিখুন..."
+                placeholderTextColor="rgba(254,243,199,0.5)"
+                value={message}
+                onChangeText={setMessage}
+                onSubmitEditing={() => sendMessage()}
+              />
 
-          <TouchableOpacity
-            style={styles.sendButton}
-            onPress={() => sendMessage()}
-          >
-            <Text style={styles.sendText}>➤</Text>
-          </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
-    </LinearGradient>
+              <TouchableOpacity
+                style={styles.sendButton}
+                onPress={() => sendMessage()}
+              >
+                <Text style={styles.sendText}>➤</Text>
+              </TouchableOpacity>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </LinearGradient>
+    </SafeAreaProvider>
   );
 }
 
@@ -361,9 +359,15 @@ const styles = StyleSheet.create({
   gradientContainer: {
     flex: 1,
   },
+  safeArea: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     paddingTop: 10,
+  },
+  chatList: {
+    flex: 1,
   },
   header: {
     flexDirection: 'row',
